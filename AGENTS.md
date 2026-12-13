@@ -1,0 +1,43 @@
+# AGENTS.md
+
+## Build
+
+```bash
+docker buildx build --load -t postgresql-extensions:18 .
+```
+
+The Dockerfile requires BuildKit/Buildx because it uses `RUN --mount` and remote `ADD` sources. Defaults: `PG_MAJOR=18`, `DEBIAN_CODENAME=trixie`, `PGVECTOR_VERSION=1.0.0`, `PG_SEARCH_VERSION=0.28.0`, `AGE_VERSION=1.8.0`.
+
+## Test
+
+```bash
+bash scripts/smoke-test.sh postgresql-extensions:18
+docker compose config --quiet
+```
+
+The smoke test starts the image with `initdb/` mounted, waits for PostgreSQL, and verifies:
+
+- `vector`, `age`, and `pg_search` are installed;
+- pgvector's distance operator works;
+- a pg_search `USING paradedb` index can be created and queried with `|||`;
+- an AGE graph can be created and queried with Cypher.
+
+## Compose
+
+```bash
+docker compose up -d --build
+docker compose exec postgres psql -U postgres -d postgres
+docker compose down -v   # destructive: removes the data volume
+```
+
+## Gotchas
+
+- **Preload libraries.** The image CMD is `postgres -c shared_preload_libraries=age,pg_search`. `pg_search` requires preloading. Do not override the command without including both libraries. The Compose init script creates all three extensions only on first initialization.
+- **PostgreSQL 18 volume path.** PG18 stores data at `/var/lib/postgresql/18/docker`, and the base image declares `VOLUME /var/lib/postgresql`. The Compose volume must target `/var/lib/postgresql`, not the pre-18 `/var/lib/postgresql/data`.
+- **pg_search is a prebuilt package.** It is installed from a ParadeDB `.deb` for `amd64` or `arm64` on Debian trixie (or bookworm if `DEBIAN_CODENAME` is overridden). The package requires PostgreSQL 18.7 or newer; keep the base image current and use `--pull` when rebuilding. It also depends on `libopenblas0`, which is installed by apt.
+- **AGE 1.8.0 source pin.** There is no `PG18/v1.8.0` Git tag. The formal release is the `release/PG18/1.8.0` branch; the Dockerfile pins commit `e43dc1a12b78fba4acef9835b2b10379b8d243b4`. Bump `AGE_VERSION` and `AGE_COMMIT` together.
+- **pgvector build flags.** `make OPTFLAGS=""` is intentional and is preserved from the previous image. Do not remove or change it without verifying pgvector still builds and loads.
+- **Build artifacts.** pgvector and AGE are compiled in builder stages; only their `.so`, extension SQL/control files, and license files are copied into the final image. The 86 MB pg_search `.deb` is bind-mounted during installation so it does not remain in an image layer.
+- **Image size.** The pg_search native library is roughly 300 MB uncompressed. Expect a large final image.
+- **Licenses.** pg_search is AGPL-3.0, pgvector is PostgreSQL-licensed, and AGE is Apache-2.0. License files are installed under `/usr/share/doc/` in the image.
+- **CI.** `.github/workflows/build.yml` builds amd64 and runs the smoke test on pushes and pull requests. `.github/workflows/publish.yml` is manual-only and pushes multi-arch images to `ghcr.io/<repository>` using `GITHUB_TOKEN` with `packages: write`. The publish workflow must exist on the default branch before it can be dispatched.
