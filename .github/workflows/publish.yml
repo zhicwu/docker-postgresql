@@ -23,7 +23,6 @@ concurrency:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}
 
 jobs:
   verify:
@@ -73,6 +72,12 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v7
 
+      - name: Normalize image name
+        id: image
+        env:
+          REPOSITORY: ${{ github.repository }}
+        run: echo "name=${REPOSITORY,,}" >> "${GITHUB_OUTPUT}"
+
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v4
 
@@ -90,7 +95,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@v6
         with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          images: ${{ env.REGISTRY }}/${{ steps.image.outputs.name }}
           tags: |
             type=raw,value=${{ inputs.tag }}
             type=raw,value=latest,enable=${{ inputs.latest }}
@@ -115,5 +120,5 @@ jobs:
           {
             echo "### Published image"
             echo ""
-            echo "\`${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}\`"
+            echo "\`${{ env.REGISTRY }}/${{ steps.image.outputs.name }}@${{ steps.build.outputs.digest }}\`"
           } >> "${GITHUB_STEP_SUMMARY}"

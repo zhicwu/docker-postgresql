@@ -141,4 +141,39 @@ BEGIN
     END IF;
 END
 $do$;
+
+SET search_path = public;
+
+CREATE TABLE chinese_docs (
+    id bigint PRIMARY KEY,
+    body text NOT NULL
+);
+
+INSERT INTO chinese_docs (id, body)
+VALUES (1, '南京市长江大桥'), (2, '上海浦东新区');
+
+CREATE INDEX chinese_docs_idx
+    ON chinese_docs
+    USING paradedb (id, (body::pdb.jieba));
+
+DO $do$
+DECLARE
+    tokens text[];
+    n bigint;
+BEGIN
+    SELECT '南京市长江大桥'::pdb.jieba::text[] INTO tokens;
+    IF NOT ('长江大桥' = ANY (tokens)) THEN
+        RAISE EXCEPTION 'jieba tokenizer assertion failed: %', tokens;
+    END IF;
+
+    SELECT count(*)
+    INTO n
+    FROM chinese_docs
+    WHERE body ||| '长江大桥';
+
+    IF n <> 1 THEN
+        RAISE EXCEPTION 'Chinese search assertion failed: expected 1 row, got %', n;
+    END IF;
+END
+$do$;
 SQL

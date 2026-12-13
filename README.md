@@ -34,6 +34,20 @@ The example stack:
 - mounts `initdb/01-extensions.sql`, so `vector`, `age`, and `pg_search` are created on first initialization;
 - sets the sample credentials `postgres` / `postgres`.
 
+The Compose file accepts these environment overrides:
+
+| Variable | Default |
+| --- | --- |
+| `POSTGRES_IMAGE` | `ghcr.io/zhicwu/docker-postgresql:18` |
+| `POSTGRES_HOST` | `127.0.0.1` |
+| `POSTGRES_PORT` | `5432` |
+
+For example, to use a locally built image on a free port:
+
+```bash
+POSTGRES_IMAGE=postgresql-extensions:18 POSTGRES_PORT=55432 docker compose up -d --build
+```
+
 Reset the stack and data:
 
 ```bash
@@ -145,6 +159,45 @@ WHERE body ||| 'postgres';
 
 `pg_search` 0.28 uses the `paradedb` access method. The older `bm25` name remains an alias.
 
+### Chinese search with pg_search
+
+`pg_search` 0.28 includes a Jieba tokenizer, so `pg_jieba` is not required for BM25 search. Use the `pdb.jieba` tokenizer in the index expression:
+
+```sql
+CREATE TABLE chinese_docs (
+    id bigint PRIMARY KEY,
+    body text NOT NULL
+);
+
+INSERT INTO chinese_docs (id, body)
+VALUES (1, '南京市长江大桥'), (2, '上海浦东新区');
+
+CREATE INDEX chinese_docs_search
+    ON chinese_docs
+    USING paradedb (id, (body::pdb.jieba));
+
+SELECT id, body
+FROM chinese_docs
+WHERE body ||| '长江大桥';
+```
+
+Tokenization can be inspected directly:
+
+```sql
+SELECT '南京市长江大桥'::pdb.jieba::text[];
+-- {南京,京市,南京市,长江,大桥,长江大桥}
+```
+
+For Traditional/Simplified normalization, pass `chinese_convert`:
+
+```sql
+CREATE INDEX chinese_docs_search
+    ON chinese_docs
+    USING paradedb (id, (body::pdb.jieba('chinese_convert=t2s')));
+```
+
+`pdb.chinese_compatible` is a faster character-level alternative. `pdb.lindera(chinese)` is another dictionary-based option. `pg_jieba` is a separate native `to_tsvector`/`to_tsquery` extension with older PostgreSQL compatibility; it does not accelerate `paradedb` indexes and is not installed in this image. If you need native PostgreSQL full-text search for Chinese instead of `pg_search`, evaluate `zhparser` separately.
+
 ### Apache AGE
 
 ```sql
@@ -189,11 +242,12 @@ The workflow also publishes a `sha-<short>` tag for traceability. The first publ
 
 ## Continuous integration
 
-The **Build** workflow runs on pushes to `main`, pull requests, and manual dispatches. It:
+The **Build** workflow runs on pushes to `main`, pull requests, and manual dispatches. It uses a matrix of native GitHub runners:
 
-1. builds the image for `linux/amd64` with Buildx and GitHub Actions cache;
+1. builds the image for `linux/amd64` on `ubuntu-24.04` and `linux/arm64` on `ubuntu-24.04-arm` with Buildx and GitHub Actions cache;
 2. validates `docker-compose.yml` with `docker compose config --quiet`;
-3. runs `scripts/smoke-test.sh`, which verifies the pinned extension versions, pgvector distance calculations, a pg_search `paradedb` index and query, and an AGE graph/Cypher query.
+3. runs `scripts/smoke-test.sh`, which verifies the pinned extension versions, pgvector distance calculations, a pg_search `paradedb` index and query, Chinese Jieba index/query behavior, and an AGE graph/Cypher query;
+4. runs `scripts/compose-smoke-test.sh`, which starts the Compose stack, verifies the PG18 data directory and all three extensions, then recreates the container and confirms data persisted.
 
 The workflows use current node24-based action majors: `actions/checkout@v7`, `docker/setup-buildx-action@v4`, `docker/setup-qemu-action@v4`, `docker/login-action@v4`, `docker/metadata-action@v6`, and `docker/build-push-action@v7`.
 
@@ -201,6 +255,6 @@ The workflows use current node24-based action majors: `actions/checkout@v7`, `do
 
 - **AGE 1.8.0 source pin.** Upstream does not publish a `PG18/v1.8.0` Git tag. The formal 1.8.0 release is the `release/PG18/1.8.0` branch; this image pins the release commit `e43dc1a12b78fba4acef9835b2b10379b8d243b4` so builds are reproducible. Update `AGE_VERSION` and `AGE_COMMIT` together.
 - **Image size.** `pg_search` ships a large native library (roughly 300 MB uncompressed). The resulting image is large; this is expected for a PostgreSQL image with pg_search.
-- **Licenses.** pgvector is PostgreSQL-licensed, `pg_search` is AGPL-3.0-or-later, and Apache AGE is Apache-2.0. The image retains the license files installed by each component.
+- **Licenses.** pgvector is PostgreSQL-licensed, `pg_search` is AGPL-3.0-or-later, and Apache AGE is Apache-2.0. The image retains the license files installed by each component. If you publish the image, review AGPL-3.0-or-later source-offer obligations for `pg_search`.
 - **Sample credentials.** The Compose password is for local development only. Do not expose this stack publicly without changing credentials, network policy, and TLS settings.
 - **Production use.** This repository provides a buildable starting point, not a hardened production deployment. Review PostgreSQL, pg_search, and AGE configuration for your workload.

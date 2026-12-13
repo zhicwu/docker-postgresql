@@ -14,14 +14,23 @@ concurrency:
   group: build-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  IMAGE: "postgresql-extensions:ci"
-
 jobs:
   build-and-test:
-    name: Build and smoke test
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    name: Build and smoke test (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux/amd64
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            platform: linux/arm64
+            arch: arm64
+    env:
+      IMAGE: postgresql-extensions:ci-${{ matrix.arch }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -33,7 +42,7 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
-          platforms: linux/amd64
+          platforms: ${{ matrix.platform }}
           load: true
           tags: ${{ env.IMAGE }}
           pull: true
@@ -46,3 +55,9 @@ jobs:
 
       - name: Smoke test extensions
         run: bash ./scripts/smoke-test.sh "${IMAGE}"
+
+      - name: Verify Compose persistence
+        env:
+          POSTGRES_IMAGE: ${{ env.IMAGE }}
+          POSTGRES_PORT: "55432"
+        run: bash ./scripts/compose-smoke-test.sh
