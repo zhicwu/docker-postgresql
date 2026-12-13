@@ -29,7 +29,7 @@ docker compose exec postgres psql -U postgres -d postgres
 
 The example stack:
 
-- publishes PostgreSQL on `localhost:5432`;
+- publishes PostgreSQL on `127.0.0.1:5432` (localhost only);
 - stores data in the `postgres-data` volume, mounted at `/var/lib/postgresql`;
 - mounts `initdb/01-extensions.sql`, so `vector`, `age`, and `pg_search` are created on first initialization;
 - sets the sample credentials `postgres` / `postgres`.
@@ -63,19 +63,14 @@ Build arguments:
 | `PG_MAJOR` | `18` |
 | `DEBIAN_CODENAME` | `trixie` |
 | `PGVECTOR_VERSION` | `1.0.0` |
+| `PGVECTOR_COMMIT` | `5ffa949c3f286ec8fe3b37ec4c17dd24d2522afc` |
 | `PG_SEARCH_VERSION` | `0.28.0` |
 | `AGE_VERSION` | `1.8.0` |
 | `AGE_COMMIT` | `e43dc1a12b78fba4acef9835b2b10379b8d243b4` |
 
-Example override:
+Override a default with `--build-arg NAME=value` when you intentionally need a different base or extension version. When changing `PG_SEARCH_VERSION`, update the matching `PG_SEARCH_SHA256_AMD64` and `PG_SEARCH_SHA256_ARM64` values in the Dockerfile; the build verifies the downloaded `.deb` before installing it. The smoke test asserts the pinned default extension versions.
 
-```bash
-docker buildx build --load \
-  --build-arg PGVECTOR_VERSION=1.0.0 \
-  -t postgresql-extensions:18 .
-```
-
-The `postgres:18-trixie` base tag is intentionally not digest-pinned. `pg_search` prebuilt packages are compiled against the latest PostgreSQL 18 minor release, so rebuild with a current base image when PostgreSQL publishes a new minor:
+The `postgres:18-trixie` base tag is intentionally not digest-pinned. `pg_search` 0.28.0 requires PostgreSQL 18.7 or newer, and its prebuilt packages are compiled against the latest PostgreSQL 18 minor release, so rebuild with a current base image when PostgreSQL publishes a new minor:
 
 ```bash
 docker buildx build --pull --load -t postgresql-extensions:18 .
@@ -198,7 +193,7 @@ The **Build** workflow runs on pushes to `main`, pull requests, and manual dispa
 
 1. builds the image for `linux/amd64` with Buildx and GitHub Actions cache;
 2. validates `docker-compose.yml` with `docker compose config --quiet`;
-3. runs `scripts/smoke-test.sh`, which verifies extension installation, pgvector distance calculations, a pg_search `paradedb` index and query, and an AGE graph/Cypher query.
+3. runs `scripts/smoke-test.sh`, which verifies the pinned extension versions, pgvector distance calculations, a pg_search `paradedb` index and query, and an AGE graph/Cypher query.
 
 The workflows use current node24-based action majors: `actions/checkout@v7`, `docker/setup-buildx-action@v4`, `docker/setup-qemu-action@v4`, `docker/login-action@v4`, `docker/metadata-action@v6`, and `docker/build-push-action@v7`.
 
@@ -206,6 +201,6 @@ The workflows use current node24-based action majors: `actions/checkout@v7`, `do
 
 - **AGE 1.8.0 source pin.** Upstream does not publish a `PG18/v1.8.0` Git tag. The formal 1.8.0 release is the `release/PG18/1.8.0` branch; this image pins the release commit `e43dc1a12b78fba4acef9835b2b10379b8d243b4` so builds are reproducible. Update `AGE_VERSION` and `AGE_COMMIT` together.
 - **Image size.** `pg_search` ships a large native library (roughly 300 MB uncompressed). The resulting image is large; this is expected for a PostgreSQL image with pg_search.
-- **Licenses.** pgvector is PostgreSQL-licensed, `pg_search` is AGPL-3.0, and Apache AGE is Apache-2.0. The image retains the license files installed by each component.
+- **Licenses.** pgvector is PostgreSQL-licensed, `pg_search` is AGPL-3.0-or-later, and Apache AGE is Apache-2.0. The image retains the license files installed by each component.
 - **Sample credentials.** The Compose password is for local development only. Do not expose this stack publicly without changing credentials, network policy, and TLS settings.
 - **Production use.** This repository provides a buildable starting point, not a hardened production deployment. Review PostgreSQL, pg_search, and AGE configuration for your workload.

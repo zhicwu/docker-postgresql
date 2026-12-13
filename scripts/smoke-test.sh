@@ -12,7 +12,7 @@ cleanup() {
         echo "--- container logs ---" >&2
         docker logs "${container}" >&2 || true
     fi
-    docker rm -f "${container}" >/dev/null 2>&1 || true
+    docker rm -f -v "${container}" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
@@ -26,7 +26,7 @@ docker run -d --name "${container}" \
 ready=0
 i=0
 while [ "${i}" -lt 60 ]; do
-    if docker exec "${container}" pg_isready -U postgres -d postgres >/dev/null 2>&1; then
+    if docker exec "${container}" pg_isready -h 127.0.0.1 -U postgres -d postgres >/dev/null 2>&1; then
         ready=1
         break
     fi
@@ -61,6 +61,20 @@ BEGIN
 
     IF missing IS NOT NULL THEN
         RAISE EXCEPTION 'missing extensions: %', missing;
+    END IF;
+END
+$do$;
+
+DO $do$
+BEGIN
+    IF (SELECT extversion FROM pg_extension WHERE extname = 'vector') IS DISTINCT FROM '1.0.0' THEN
+        RAISE EXCEPTION 'pgvector version assertion failed';
+    END IF;
+    IF (SELECT extversion FROM pg_extension WHERE extname = 'age') IS DISTINCT FROM '1.8.0' THEN
+        RAISE EXCEPTION 'AGE version assertion failed';
+    END IF;
+    IF (SELECT extversion FROM pg_extension WHERE extname = 'pg_search') IS DISTINCT FROM '0.28.0' THEN
+        RAISE EXCEPTION 'pg_search version assertion failed';
     END IF;
 END
 $do$;
