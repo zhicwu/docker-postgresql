@@ -17,6 +17,7 @@ RUN set -eux; \
     rm -rf /var/lib/apt/lists/*
 
 FROM build-deps AS pgvector-build
+ARG PG_MAJOR
 ARG PGVECTOR_VERSION=1.0.0
 ARG PGVECTOR_COMMIT=5ffa949c3f286ec8fe3b37ec4c17dd24d2522afc
 
@@ -28,9 +29,11 @@ RUN set -eux; \
     grep -F "default_version = '${PGVECTOR_VERSION}'" /tmp/pgvector/vector.control; \
     make -C /tmp/pgvector clean; \
     make -C /tmp/pgvector OPTFLAGS=""; \
-    make -C /tmp/pgvector install
+    make -C /tmp/pgvector install; \
+    strip --strip-unneeded /usr/lib/postgresql/${PG_MAJOR}/lib/vector.so
 
 FROM build-deps AS age-build
+ARG PG_MAJOR
 ARG AGE_VERSION=1.8.0
 ARG AGE_COMMIT=e43dc1a12b78fba4acef9835b2b10379b8d243b4
 
@@ -41,7 +44,8 @@ RUN set -eux; \
     tar -xzf /tmp/age.tar.gz -C /tmp/age --strip-components=1; \
     grep -F "default_version = '${AGE_VERSION}'" /tmp/age/age.control; \
     make -C /tmp/age; \
-    make -C /tmp/age install
+    make -C /tmp/age install; \
+    strip --strip-unneeded /usr/lib/postgresql/${PG_MAJOR}/lib/age.so
 
 # Download the ParadeDB prebuilt package for the target architecture. The
 # package is bind-mounted into the final stage below so the .deb itself does
@@ -69,31 +73,47 @@ RUN set -eux; \
     echo "${expected_sha256}  /tmp/pg_search.deb" | sha256sum -c -; \
     rm -rf /var/lib/apt/lists/*
 
+# Collect only runtime files from the source-built extensions. The final stage
+# copies this tree in its single RUN so it does not add extra image layers.
+FROM scratch AS extension-files
+ARG PG_MAJOR
+
+COPY --from=pgvector-build /usr/lib/postgresql/${PG_MAJOR}/lib/vector.so /out/usr/lib/postgresql/${PG_MAJOR}/lib/
+COPY --from=pgvector-build /usr/share/postgresql/${PG_MAJOR}/extension/vector.control /out/usr/share/postgresql/${PG_MAJOR}/extension/
+COPY --from=pgvector-build /usr/share/postgresql/${PG_MAJOR}/extension/vector--*.sql /out/usr/share/postgresql/${PG_MAJOR}/extension/
+COPY --from=pgvector-build /tmp/pgvector/LICENSE /out/usr/share/doc/pgvector/
+COPY --from=age-build /usr/lib/postgresql/${PG_MAJOR}/lib/age.so /out/usr/lib/postgresql/${PG_MAJOR}/lib/
+COPY --from=age-build /usr/share/postgresql/${PG_MAJOR}/extension/age.control /out/usr/share/postgresql/${PG_MAJOR}/extension/
+COPY --from=age-build /usr/share/postgresql/${PG_MAJOR}/extension/age--*.sql /out/usr/share/postgresql/${PG_MAJOR}/extension/
+COPY --from=age-build /tmp/age/LICENSE /tmp/age/NOTICE /out/usr/share/doc/age/
+
 FROM postgres:${PG_MAJOR}-${DEBIAN_CODENAME}
 ARG PG_MAJOR
 ARG PGVECTOR_VERSION=1.0.0
 ARG AGE_VERSION=1.8.0
 
+# Keep everything in one layer: install pg_search, add the source-built
+# extensions, strip the remaining native library, and remove the build-only
+# binutils. The JIT package is marked manual so auto-remove does not drop it
+# or its LLVM dependencies. BuildKit ignores --squash; this is the layer
+# reduction that the build supports without replacing the base image.
 RUN --mount=type=bind,from=pgsearch-download,source=/tmp/pg_search.deb,target=/tmp/pg_search.deb \
+    --mount=type=bind,from=extension-files,source=/out,target=/tmp/extension-files \
     set -eux; \
     apt-get update; \
-    apt-get install -y --no-install-recommends /tmp/pg_search.deb; \
+    apt-get install -y --no-install-recommends /tmp/pg_search.deb binutils; \
+    cp -a /tmp/extension-files/. /; \
+    strip --strip-unneeded /usr/lib/postgresql/${PG_MAJOR}/lib/pg_search.so; \
+    apt-mark manual postgresql-${PG_MAJOR}-jit; \
+    apt-get purge -y --auto-remove binutils; \
     rm -rf /var/lib/apt/lists/*
-
-COPY --from=pgvector-build /usr/lib/postgresql/${PG_MAJOR}/lib/vector.so /usr/lib/postgresql/${PG_MAJOR}/lib/
-COPY --from=pgvector-build /usr/share/postgresql/${PG_MAJOR}/extension/vector.control /usr/share/postgresql/${PG_MAJOR}/extension/
-COPY --from=pgvector-build /usr/share/postgresql/${PG_MAJOR}/extension/vector--*.sql /usr/share/postgresql/${PG_MAJOR}/extension/
-COPY --from=pgvector-build /tmp/pgvector/LICENSE /tmp/pgvector/README.md /usr/share/doc/pgvector/
-
-COPY --from=age-build /usr/lib/postgresql/${PG_MAJOR}/lib/age.so /usr/lib/postgresql/${PG_MAJOR}/lib/
-COPY --from=age-build /usr/share/postgresql/${PG_MAJOR}/extension/age.control /usr/share/postgresql/${PG_MAJOR}/extension/
-COPY --from=age-build /usr/share/postgresql/${PG_MAJOR}/extension/age--*.sql /usr/share/postgresql/${PG_MAJOR}/extension/
-COPY --from=age-build /tmp/age/LICENSE /tmp/age/NOTICE /usr/share/doc/age/
 
 LABEL org.opencontainers.image.title="PostgreSQL ${PG_MAJOR} with pg_search, pgvector, and Apache AGE"
 LABEL org.opencontainers.image.description="PostgreSQL ${PG_MAJOR} with ParadeDB pg_search, pgvector ${PGVECTOR_VERSION}, and Apache AGE ${AGE_VERSION}"
 LABEL org.opencontainers.image.licenses="Apache-2.0 AND PostgreSQL AND AGPL-3.0-or-later"
 
-# Both AGE and pg_search must be preloaded. Keep this in sync with README.md:
-# overriding CMD without these libraries will make the extensions unusable.
-CMD ["postgres", "-c", "shared_preload_libraries=age,pg_search"]
+# Both AGE and pg_search must be preloaded. JIT is enabled explicitly so the
+# image keeps the base image's LLVM behavior even if its default changes.
+# Keep this in sync with README.md: overriding CMD without these settings
+# will make the extensions or JIT unavailable.
+CMD ["postgres", "-c", "shared_preload_libraries=age,pg_search", "-c", "jit=on"]

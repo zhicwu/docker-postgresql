@@ -60,6 +60,13 @@ docker compose down -v   # destructive: deletes the database volume
 docker buildx build --load -t postgresql-extensions:18 .
 ```
 
+The final stage installs pg_search, copies the source-built extensions, strips
+native symbols, and removes the temporary binutils in a single layer. The
+resulting image has 13 layers today: 12 from the `postgres` base plus one. BuildKit's
+legacy `--squash` option is a no-op and is intentionally not used; a truly
+single-layer image would require a scratch flatten stage or a tool such as
+podman/buildah with `--squash-all`.
+
 For a multi-architecture image that is pushed to a registry:
 
 ```bash
@@ -92,20 +99,20 @@ docker buildx build --pull --load -t postgresql-extensions:18 .
 
 ## Runtime configuration
 
-The image starts PostgreSQL with both extensions preloaded:
+The image starts PostgreSQL with both extensions preloaded and the LLVM JIT explicitly enabled:
 
 ```text
-postgres -c shared_preload_libraries=age,pg_search
+postgres -c shared_preload_libraries=age,pg_search -c jit=on
 ```
 
-`pg_search` requires preloading. AGE is also preloaded in this image. If you override the container command, keep both libraries in the list:
+`pg_search` requires preloading. AGE is also preloaded in this image, and the base image's LLVM JIT packages are retained. The CMD pins `jit=on` explicitly; command-line `-c` settings override `postgresql.conf` and `ALTER SYSTEM`, so use `-c jit=off` if you want to disable JIT. If you override the container command, keep both libraries and the JIT setting you want:
 
 ```bash
 docker run --rm -it \
   -e POSTGRES_PASSWORD=postgres \
   -p 5432:5432 \
   postgresql-extensions:18 \
-  postgres -c shared_preload_libraries=age,pg_search
+  postgres -c shared_preload_libraries=age,pg_search -c jit=on
 ```
 
 The image does **not** create extensions automatically. The Compose example does that through `initdb/01-extensions.sql`; for a plain `docker run`, create them manually:
@@ -249,7 +256,7 @@ The **Build** workflow runs on pushes to `main`, pull requests, and manual dispa
 
 1. builds the image for `linux/amd64` on `ubuntu-24.04` and `linux/arm64` on `ubuntu-24.04-arm` with Buildx and GitHub Actions cache;
 2. validates `docker-compose.yml` with `docker compose config --quiet`;
-3. runs `scripts/smoke-test.sh`, which verifies the pinned extension versions, pgvector distance calculations, a pg_search `paradedb` index and query, Chinese Jieba index/query behavior, and an AGE graph/Cypher query;
+3. runs `scripts/smoke-test.sh`, which reports the image size and layer count, verifies that JIT is enabled and `pg_jit_available()` is true, checks the pinned extension versions, pgvector distance calculations, a pg_search `paradedb` index and query, Chinese Jieba index/query behavior, and an AGE graph/Cypher query;
 4. runs `scripts/compose-smoke-test.sh`, which starts the Compose stack, verifies the PG18 data directory and all three extensions, then recreates the container and confirms data persisted.
 
 The workflows use current node24-based action majors: `actions/checkout@v7`, `docker/setup-buildx-action@v4`, `docker/setup-qemu-action@v4`, `docker/login-action@v4`, `docker/metadata-action@v6`, and `docker/build-push-action@v7`.
@@ -257,7 +264,9 @@ The workflows use current node24-based action majors: `actions/checkout@v7`, `do
 ## Notes and caveats
 
 - **AGE 1.8.0 source pin.** Upstream does not publish a `PG18/v1.8.0` Git tag. The formal 1.8.0 release is the `release/PG18/1.8.0` branch; this image pins the release commit `e43dc1a12b78fba4acef9835b2b10379b8d243b4` so builds are reproducible. Update `AGE_VERSION` and `AGE_COMMIT` together.
-- **Image size.** `pg_search` ships a large native library (roughly 300 MB uncompressed). The resulting image is large; this is expected for a PostgreSQL image with pg_search.
+- **Image size.** The image is about 788 MB and 13 layers today. `pg_search.so` is the largest file (about 245 MiB after stripping); AGE and pgvector are stripped too. The final stage keeps all of its changes in one layer, so the total is 12 base layers plus one. `--squash` is not used because BuildKit ignores it; a single-layer image would require a scratch flatten stage or podman/buildah with `--squash-all`.
+- **JIT.** The base image's LLVM JIT packages are retained, and the CMD explicitly pins `jit=on`; command-line `-c` settings override `postgresql.conf` and `ALTER SYSTEM`. The smoke test asserts both `SHOW jit` and `pg_jit_available()`. To disable JIT, override the command with `-c jit=off` (or remove the pin and set `jit=off` in configuration).
+- **Stripped libraries.** The build runs `strip --strip-unneeded` on pg_search, pgvector, and AGE. This changes the installed package's file checksums; `dpkg --verify` will report the modified `pg_search.so`, but the extension still loads and is covered by the smoke test.
 - **Licenses.** pgvector is PostgreSQL-licensed, `pg_search` is AGPL-3.0-or-later, and Apache AGE is Apache-2.0. The image retains the license files installed by each component. If you publish the image, review AGPL-3.0-or-later source-offer obligations for `pg_search`.
 - **Sample credentials.** The Compose password is for local development only. Do not expose this stack publicly without changing credentials, network policy, and TLS settings.
 - **Production use.** This repository provides a buildable starting point, not a hardened production deployment. Review PostgreSQL, pg_search, and AGE configuration for your workload.
