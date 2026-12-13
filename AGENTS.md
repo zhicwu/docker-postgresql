@@ -34,7 +34,7 @@ docker compose exec postgres psql -U postgres -d postgres
 docker compose down -v   # destructive: removes the data volume
 ```
 
-`POSTGRES_IMAGE` (default `ghcr.io/zhicwu/docker-postgresql:18`), `POSTGRES_HOST` (default `127.0.0.1`), and `POSTGRES_PORT` (default `5432`) override the Compose defaults.
+`POSTGRES_IMAGE` (default `ghcr.io/zhicwu/postgresql:18`), `POSTGRES_HOST` (default `127.0.0.1`), and `POSTGRES_PORT` (default `5432`) override the Compose defaults.
 
 ## Gotchas
 
@@ -48,4 +48,5 @@ docker compose down -v   # destructive: removes the data volume
 - **Build artifacts.** pgvector and AGE are compiled in builder stages; only their `.so`, extension SQL/control files, and license files are copied into the final image. The 86 MB pg_search `.deb` is bind-mounted during installation so it does not remain in an image layer.
 - **Image size.** The pg_search native library is roughly 300 MB uncompressed. Expect a large final image.
 - **Licenses.** pg_search is AGPL-3.0-or-later, pgvector is PostgreSQL-licensed, and AGE is Apache-2.0. License files are installed under `/usr/share/doc/` in the image.
-- **CI.** `.github/workflows/build.yml` runs an amd64 job on `ubuntu-24.04` and a native arm64 job on `ubuntu-24.04-arm`, each building the image, running the smoke test, and verifying Compose persistence. `.github/workflows/publish.yml` is manual-only and pushes multi-arch images to `ghcr.io/<repository>` using `GITHUB_TOKEN` with `packages: write`; the image name is lowercased before metadata generation. The publish workflow must exist on the default branch before it can be dispatched.
+- **CI.** `.github/workflows/build.yml` runs an amd64 job on `ubuntu-24.04` and a native arm64 job on `ubuntu-24.04-arm`, each building the image, running the smoke test, and verifying Compose persistence. Build runs never push images (`push: false`, no `packages: write`). `.github/workflows/publish.yml` is manual-only, restricted to `main`, and pushes multi-arch images to `ghcr.io/<owner>/postgresql` using `GITHUB_TOKEN` with `packages: write`; the image name is lowercased before metadata generation. Published tags default to the Dockerfile's `PG_MAJOR` plus `latest`; custom tags are supported and no commit-SHA tags are published. The publish workflow must exist on the default branch before it can be dispatched.
+- **Image name.** The published GHCR image is `ghcr.io/<owner>/postgresql`, not `ghcr.io/<owner>/docker-postgresql`. The repository name keeps the `docker-` prefix, but the image name intentionally does not.

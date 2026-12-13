@@ -2,7 +2,7 @@ services:
   postgres:
     build:
       context: .
-    image: ${POSTGRES_IMAGE:-ghcr.io/zhicwu/docker-postgresql:18}
+    image: ${POSTGRES_IMAGE:-ghcr.io/zhicwu/postgresql:18}
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
