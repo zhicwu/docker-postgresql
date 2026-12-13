@@ -6,6 +6,9 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "${script_dir}/.." && pwd)"
 container="postgresql-extensions-smoke-$$"
 
+docker image inspect "${image}" \
+    --format 'Image {{.Id}}; layers={{len .RootFS.Layers}}; size={{.Size}} bytes'
+
 cleanup() {
     status=$?
     if [ "${status}" -ne 0 ]; then
@@ -42,6 +45,19 @@ fi
 docker exec -i -u postgres "${container}" \
     psql -v ON_ERROR_STOP=1 -U postgres -d postgres <<'SQL'
 SHOW shared_preload_libraries;
+SHOW jit;
+SELECT pg_jit_available();
+
+DO $do$
+BEGIN
+    IF current_setting('jit') IS DISTINCT FROM 'on' THEN
+        RAISE EXCEPTION 'jit is not enabled (jit=%)', current_setting('jit');
+    END IF;
+    IF NOT pg_jit_available() THEN
+        RAISE EXCEPTION 'llvmjit is not available';
+    END IF;
+END
+$do$;
 
 SELECT extname, extversion
 FROM pg_extension
