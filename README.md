@@ -38,7 +38,7 @@ The Compose file accepts these environment overrides:
 
 | Variable | Default |
 | --- | --- |
-| `POSTGRES_IMAGE` | `ghcr.io/zhicwu/docker-postgresql:18` |
+| `POSTGRES_IMAGE` | `ghcr.io/zhicwu/postgresql:18` |
 | `POSTGRES_HOST` | `127.0.0.1` |
 | `POSTGRES_PORT` | `5432` |
 
@@ -66,7 +66,7 @@ For a multi-architecture image that is pushed to a registry:
 docker buildx build \
   --platform linux/amd64,linux/arm64 \
   --push \
-  -t ghcr.io/zhicwu/docker-postgresql:18 \
+  -t ghcr.io/zhicwu/postgresql:18 \
   .
 ```
 
@@ -222,27 +222,30 @@ Because AGE is preloaded, `LOAD 'age'` is not required inside this image. The `s
 
 ## Publish to GitHub Container Registry
 
-Publishing is manual through the **Publish** workflow:
+Publishing is manual through the **Publish** workflow and is restricted to the `main` branch:
 
-1. Open **Actions → Publish → Run workflow**.
-2. Set `tag` (default `18`) and whether to also tag the image as `latest`.
-3. Run the workflow. The `verify` job builds and smoke-tests an amd64 image before the `publish` job builds and pushes amd64 + arm64 images.
+1. Open **Actions → Publish → Run workflow** on `main`.
+2. Optionally set `tag`. Leave it empty to use the PostgreSQL major version from the Dockerfile (currently `18`); set it to publish a custom tag such as `18.1.0`.
+3. Choose whether to also tag the image as `latest` (default on).
+4. Run the workflow. The `verify` job builds and smoke-tests an amd64 image before the `publish` job builds and pushes amd64 + arm64 images.
+
+When `tag` is empty, the workflow publishes the PostgreSQL major version and `latest`. When a custom `tag` is set, it publishes that tag plus `latest` (unless `latest` is disabled). No commit-SHA tags are published.
 
 The workflow uses the repository `GITHUB_TOKEN` with `packages: write`; no Docker Hub or GHCR secrets are required.
 
 Published image:
 
 ```text
-ghcr.io/zhicwu/docker-postgresql:<tag>
+ghcr.io/zhicwu/postgresql:<tag>
 ```
 
-The workflow also publishes a `sha-<short>` tag for traceability. The first published package is private by default; change its visibility in the GitHub package settings if you want anonymous pulls.
+The first published package is private by default; change its visibility in the GitHub package settings if you want anonymous pulls.
 
 `workflow_dispatch` workflows are available from the default branch. Merge this change before running **Publish**.
 
 ## Continuous integration
 
-The **Build** workflow runs on pushes to `main`, pull requests, and manual dispatches. It uses a matrix of native GitHub runners:
+The **Build** workflow runs on pushes to `main`, pull requests, and manual dispatches. It never pushes images; publishing is handled only by the **Publish** workflow. It uses a matrix of native GitHub runners:
 
 1. builds the image for `linux/amd64` on `ubuntu-24.04` and `linux/arm64` on `ubuntu-24.04-arm` with Buildx and GitHub Actions cache;
 2. validates `docker-compose.yml` with `docker compose config --quiet`;

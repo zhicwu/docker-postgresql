@@ -44,6 +44,8 @@ jobs:
           context: .
           platforms: ${{ matrix.platform }}
           load: true
+          # CI only: publishing is handled exclusively by publish.yml.
+          push: false
           tags: ${{ env.IMAGE }}
           pull: true
           provenance: false
